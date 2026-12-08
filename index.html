@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Spendwise · Expense Tracker</title>
+<style>
+:root{--bg:#f5f6fa;--card:#fff;--text:#1b1f2e;--muted:#6a7186;--border:#e2e5ee;--accent:#0f766e;--danger:#b91c1c;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1116;--card:#171b23;--text:#e8eaf1;--muted:#98a0b3;--border:#2a303d;--accent:#2dd4bf;--danger:#fca5a5}}
+:root[data-theme="dark"]{--bg:#0e1116;--card:#171b23;--text:#e8eaf1;--muted:#98a0b3;--border:#2a303d;--accent:#2dd4bf;--danger:#fca5a5}
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:760px;margin:0 auto;padding:1.25rem}
+h1{font-size:1.4rem;margin:.2rem 0}
+h2{font-size:.8rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:0 0 .7rem}
+.top{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;margin-bottom:1rem}
+.top .sp{flex:1}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:1rem;margin-bottom:1rem}
+.total{font-size:2rem;font-weight:700;color:var(--accent)}
+.muted{color:var(--muted)}
+form{display:grid;grid-template-columns:2fr 1fr;gap:.6rem}
+form .full{grid-column:1/-1}
+@media (max-width:520px){form{grid-template-columns:1fr}}
+input,select{width:100%;padding:.55rem .65rem;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font:inherit}
+button{padding:.55rem 1rem;border:0;border-radius:8px;background:var(--accent);color:#fff;font:inherit;font-weight:600;cursor:pointer}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) button.primary{color:#04201d}}
+button.ghost{background:none;color:var(--danger);padding:.2rem .5rem;font-weight:500}
+.bar-row{display:grid;grid-template-columns:90px 1fr 90px;gap:.6rem;align-items:center;margin:.4rem 0;font-size:.9rem}
+.track{height:10px;background:var(--bg);border-radius:99px;overflow:hidden}
+.fill{height:100%;background:var(--accent);border-radius:99px;transition:width .3s}
+.amt{text-align:right;font-variant-numeric:tabular-nums}
+ul{list-style:none;margin:0;padding:0}
+li{display:flex;align-items:center;gap:.75rem;padding:.6rem 0;border-top:1px solid var(--border)}
+li:first-child{border-top:0}
+li .info{flex:1;min-width:0}
+li .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tag{font-size:.75rem;color:var(--muted)}
+.empty{text-align:center;padding:1rem;color:var(--muted)}
+</style>
+</head>
+<body>
+<main>
+  <div class="top">
+    <h1>💸 Spendwise</h1>
+    <span class="sp"></span>
+    <select id="month" aria-label="Month" style="width:auto"></select>
+    <select id="cur" aria-label="Currency" style="width:auto">
+      <option value="USD">USD</option><option value="INR">INR</option>
+      <option value="EUR">EUR</option><option value="GBP">GBP</option>
+    </select>
+  </div>
+
+  <div class="card">
+    <h2>Total spent</h2>
+    <div class="total" id="total">0</div>
+    <div class="muted" id="count"></div>
+  </div>
+
+  <div class="card">
+    <h2>Add expense</h2>
+    <form id="form">
+      <input id="desc" placeholder="What was it for?" required maxlength="80">
+      <input id="amount" type="number" step="0.01" min="0.01" placeholder="Amount" required>
+      <select id="cat"></select>
+      <input id="date" type="date" required>
+      <button class="primary full" type="submit">Add expense</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>By category</h2>
+    <div id="chart"></div>
+  </div>
+
+  <div class="card">
+    <h2>Expenses</h2>
+    <ul id="list"></ul>
+  </div>
+</main>
+
+<script>
+const CATS = ["Food","Transport","Housing","Fun","Health","Other"];
+const KEY = "spendwise.v1";
+let state = { items: [], currency: "USD" };
+let monthFilter = "";
+
+function load() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) state = Object.assign(state, JSON.parse(raw));
+  } catch (e) { /* storage unavailable: start empty */ }
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+}
+
+const $ = (id) => document.getElementById(id);
+const money = (n) => new Intl.NumberFormat(undefined, { style: "currency", currency: state.currency }).format(n);
+const today = () => new Date().toISOString().slice(0, 10);
+
+function months() {
+  const set = new Set(state.items.map((i) => i.date.slice(0, 7)));
+  set.add(today().slice(0, 7));
+  return [...set].sort().reverse();
+}
+
+function render() {
+  const ms = $("month");
+  ms.innerHTML = '<option value="">All time</option>' +
+    months().map((m) => `<option value="${m}">${m}</option>`).join("");
+  ms.value = monthFilter;
+  $("cur").value = state.currency;
+
+  const shown = state.items
+    .filter((i) => !monthFilter || i.date.startsWith(monthFilter))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+
+  const total = shown.reduce((s, i) => s + i.amount, 0);
+  $("total").textContent = money(total);
+  $("count").textContent = shown.length + (shown.length === 1 ? " expense" : " expenses");
+
+  const byCat = Object.fromEntries(CATS.map((c) => [c, 0]));
+  shown.forEach((i) => { byCat[i.cat] = (byCat[i.cat] || 0) + i.amount; });
+  const max = Math.max(...Object.values(byCat), 1);
+  $("chart").innerHTML = CATS.map((c) => `
+    <div class="bar-row"><span>${c}</span>
+      <div class="track"><div class="fill" style="width:${(byCat[c] / max) * 100}%"></div></div>
+      <span class="amt">${money(byCat[c])}</span></div>`).join("");
+
+  const list = $("list");
+  list.innerHTML = "";
+  if (!shown.length) {
+    list.innerHTML = '<li class="empty">No expenses yet. Add your first one above.</li>';
+    return;
+  }
+  shown.forEach((i) => {
+    const li = document.createElement("li");
+    const info = document.createElement("div");
+    info.className = "info";
+    const name = document.createElement("div");
+    name.className = "name";
+    name.textContent = i.desc;          // textContent: user text is never parsed as HTML
+    const tag = document.createElement("div");
+    tag.className = "tag";
+    tag.textContent = `${i.cat} · ${i.date}`;
+    info.append(name, tag);
+    const amt = document.createElement("div");
+    amt.className = "amt";
+    amt.textContent = money(i.amount);
+    const del = document.createElement("button");
+    del.className = "ghost";
+    del.textContent = "Delete";
+    del.onclick = () => {
+      state.items = state.items.filter((x) => x.id !== i.id);
+      save(); render();
+    };
+    li.append(info, amt, del);
+    list.append(li);
+  });
+}
+
+$("cat").innerHTML = CATS.map((c) => `<option>${c}</option>`).join("");
+$("date").value = today();
+
+$("form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const amount = parseFloat($("amount").value);
+  if (!(amount > 0)) return;
+  state.items.push({
+    id: Date.now(),
+    desc: $("desc").value.trim(),
+    amount,
+    cat: $("cat").value,
+    date: $("date").value,
+  });
+  save();
+  $("desc").value = "";
+  $("amount").value = "";
+  render();
+});
+$("month").addEventListener("change", (e) => { monthFilter = e.target.value; render(); });
+$("cur").addEventListener("change", (e) => { state.currency = e.target.value; save(); render(); });
+
+load();
+render();
+</script>
+</body>
+</html>
